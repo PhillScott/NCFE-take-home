@@ -9,63 +9,105 @@ namespace Ncfe.CodeTest
 {
     public class LearnerService
     {
+        private const int FailoverFailureThreshold = 100;
+        private static readonly TimeSpan FailoverWindow = TimeSpan.FromMinutes(10);
+
+        private readonly IArchivedLearnerSource _archivedLearnerSource;
+        private readonly ILearnerResponseSource _learnerResponseSource;
+        private readonly IFailoverEntrySource _failoverEntrySource;
+        private readonly Func<bool> _isFailoverModeEnabled;
+        private readonly Func<DateTime> _getCurrentTime;
+
+        public LearnerService(
+            IArchivedLearnerSource archivedLearnerSource,
+            ILearnerResponseSource learnerResponseSource,
+            IFailoverEntrySource failoverEntrySource,
+            Func<bool> isFailoverModeEnabled,
+            Func<DateTime> getCurrentTime)
+        {
+            _archivedLearnerSource = archivedLearnerSource;
+            _learnerResponseSource = learnerResponseSource;
+            _failoverEntrySource = failoverEntrySource;
+            _isFailoverModeEnabled = isFailoverModeEnabled;
+            _getCurrentTime = getCurrentTime;
+        }
         public Learner GetLearner(int learnerId, bool isLearnerArchived)
         {
             Learner archivedLearner = null;
 
             if (isLearnerArchived)
             {
-                var archivedDataService = new ArchivedDataService();
-                archivedLearner = archivedDataService.GetArchivedLearner(learnerId);
-
-                return archivedLearner;
+                return _archivedLearnerSource.GetArchivedLearner(learnerId);
             }
-            else
+
+            var cutoff = _getCurrentTime().Subtract(FailoverWindow);
+            var failedRequests = _failoverEntrySource
+                .GetFailOverEntries()
+                .Count(entry => entry.DateTime > cutoff);
+
+
+            var response = failedRequests > FailoverFailureThreshold && _isFailoverModeEnabled()
+                 ? _learnerResponseSource.LoadFailoverLearner(learnerId)
+                 : _learnerResponseSource.LoadLearner(learnerId);
+
+            return response.IsArchived
+                ? _archivedLearnerSource.GetArchivedLearner(learnerId)
+                : response.Learner;
+
+        }
+
+        private static bool IsFailoverModeEnabledInConfiguration()
+        {
+            bool isEnabled;
+            return bool.TryParse(
+                ConfigurationManager.AppSettings["IsFailoverModeEnabled"],
+                out isEnabled) && isEnabled;
+        }
+
+        private sealed class ArchivedLearnerSource : IArchivedLearnerSource
+        {
+            public Learner GetArchivedLearner(int learnerId)
             {
-
-                var failoverRespository = new FailoverRepository();
-                var failoverEntries = failoverRespository.GetFailOverEntries();
-
-
-                var failedRequests = 0;
-
-                foreach (var failoverEntry in failoverEntries)
-                {
-                    if (failoverEntry.DateTime > DateTime.Now.AddMinutes(-10))
-                    {
-                        failedRequests++;
-                    }
-                }
-
-                LearnerResponse learnerResponse = null;
-                Learner learner = null;
-
-                if (failedRequests > 100 && (ConfigurationManager.AppSettings["IsFailoverModeEnabled"] == "true" || ConfigurationManager.AppSettings["IsFailoverModeEnabled"] == "True"))
-                {
-                    learnerResponse = FailoverLearnerDataAccess.GetLearnerById(learnerId);
-                }
-                else
-                {
-                    var dataAccess = new LearnerDataAccess();
-                    learnerResponse = dataAccess.LoadLearner(learnerId);
-
-
-                }
-
-                if (learnerResponse.IsArchived)
-                {
-                    var archivedDataService = new ArchivedDataService();
-                    learner = archivedDataService.GetArchivedLearner(learnerId);
-                }
-                else
-                {
-                    learner = learnerResponse.Learner;
-                }
-
-
-                return learner;
+                return new ArchivedDataService().GetArchivedLearner(learnerId);
             }
         }
 
+        private sealed class LearnerResponseSource : ILearnerResponseSource
+        {
+            public LearnerResponse LoadLearner(int learnerId)
+            {
+                return new LearnerDataAccess().LoadLearner(learnerId);
+            }
+
+            public LearnerResponse LoadFailoverLearner(int learnerId)
+            {
+                return FailoverLearnerDataAccess.GetLearnerById(learnerId);
+            }
+        }
+
+        private sealed class FailoverEntrySource : IFailoverEntrySource
+        {
+            public IEnumerable<FailoverEntry> GetFailOverEntries()
+            {
+                return new FailoverRepository().GetFailOverEntries();
+            }
+        }
+    }
+
+    public interface IArchivedLearnerSource
+    {
+        Learner GetArchivedLearner(int learnerId);
+    }
+
+    public interface ILearnerResponseSource
+    {
+        LearnerResponse LoadLearner(int learnerId);
+
+        LearnerResponse LoadFailoverLearner(int learnerId);
+    }
+
+    public interface IFailoverEntrySource
+    {
+        IEnumerable<FailoverEntry> GetFailOverEntries();
     }
 }
