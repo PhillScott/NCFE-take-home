@@ -1,3 +1,17 @@
+## Changes
+
+Refactored `LearnerService.GetLearner` to separate learner retrieval from its routing logic and make the data sources, failover setting, and clock injectable for testing. The existing data-access method signatures are unchanged. The service retains the 10-minute failure window and uses failover only when more than 100 recent failures are recorded and failover mode is enabled. Archived learners continue to be retrieved from the archive.
+
+Added the `Ncfe.CodeTest.Tests` MSTest project targeting .NET Framework 4.8. The tests cover archived learner retrieval, failover selection and threshold behavior, disabled failover, and archived responses.
+
+## Run the unit tests
+
+From the \NCFE Code Test\NCFE Code Test\Code Test directory, run:
+
+    dotnet test
+
+The solution includes both the library and test project, so this command builds the projects and runs the tests.
+
 # NCFE-take-home
 
 Code Test
